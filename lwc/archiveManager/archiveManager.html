@@ -1,0 +1,146 @@
+<template>
+    <!-- Step 1: pick object + date range -->
+    <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_medium">
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
+            <lightning-combobox label="Object" placeholder="Select object" options={objectOptions}
+                value={selectedObject} onchange={handleObjectChange}></lightning-combobox>
+        </div>
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+            <lightning-input type="date" label="From (Created Date)" value={fromDate}
+                onchange={handleFromChange}></lightning-input>
+        </div>
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+            <lightning-input type="date" label="To (Created Date)" value={toDate}
+                onchange={handleToChange}></lightning-input>
+        </div>
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6 slds-align-bottom">
+            <lightning-button variant="brand" label="Calculate" onclick={handleCalculate}
+                disabled={calcDisabled}></lightning-button>
+        </div>
+    </div>
+
+    <template if:true={isBusy}>
+        <lightning-spinner alternative-text="Working" size="small"></lightning-spinner>
+    </template>
+
+    <!-- Active / selected job -->
+    <template if:true={job}>
+        <div class="slds-box slds-m-bottom_medium">
+            <div class="slds-grid slds-grid_align-spread">
+                <h3 class="slds-text-heading_small">
+                    {job.Name} : {job.Object_Name__c} ({job.From_Date__c} to {job.To_Date__c})
+                </h3>
+                <lightning-badge label={job.Status__c}></lightning-badge>
+            </div>
+            <div class="slds-grid slds-wrap slds-m-top_small">
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Records: <b>{job.Record_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Backed up: <b>{job.Backed_Up_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Archived: <b>{job.Archived_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Deleted: <b>{job.Deleted_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Failed / unverified: <b>{job.Failed_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Restored: <b>{job.Restored_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Restore failed: <b>{job.Restore_Failed_Count__c}</b></div>
+            </div>
+            <template if:true={canRestore}>
+                <div class="slds-m-top_medium">
+                    <lightning-button variant="neutral" label="Restore this job" icon-name="utility:undo"
+                        onclick={openRestoreModal} disabled={isBusy}></lightning-button>
+                </div>
+            </template>
+            <template if:true={hasFiles}>
+                <div class="slds-m-top_small">
+                    <span class="slds-text-title">Backup files:</span>
+                    <template for:each={files} for:item="f">
+                        <div key={f.documentId}>
+                            <a href={f.url} target="_blank">{f.title}</a>
+                        </div>
+                    </template>
+                </div>
+            </template>
+            <template if:true={job.Error_Log__c}>
+                <lightning-textarea class="slds-m-top_small" label="Error log" value={job.Error_Log__c}
+                    readonly></lightning-textarea>
+            </template>
+            <template if:true={canDelete}>
+                <div class="slds-m-top_medium">
+                    <p class="slds-m-bottom_small">
+                        Archive is complete. Review the backup files and the "View Archived Data" tab, then delete the
+                        source records. Only records verified in the Big Object will be deleted.
+                    </p>
+                    <lightning-button variant="destructive" label="Delete archived records from source"
+                        onclick={openDeleteModal}></lightning-button>
+                </div>
+            </template>
+        </div>
+    </template>
+
+    <!-- Recent jobs -->
+    <div class="slds-m-top_medium">
+        <div class="slds-grid slds-grid_align-spread slds-m-bottom_x-small">
+            <h3 class="slds-text-heading_small">Recent jobs</h3>
+            <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh"
+                onclick={loadJobs}></lightning-button-icon>
+        </div>
+        <lightning-datatable key-field="Id" data={jobs} columns={jobColumns} hide-checkbox-column
+            onrowaction={handleRowAction}></lightning-datatable>
+    </div>
+
+    <!-- Confirmation modal -->
+    <template if:true={showModal}>
+        <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <h2 class="slds-modal__title slds-hyphenate">{modalTitle}</h2>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <template if:true={isArchiveModal}>
+                        <p>Object: <b>{estimate.objectLabel}</b></p>
+                        <p>Date range: <b>{fromDate}</b> to <b>{toDate}</b></p>
+                        <p class="slds-m-top_small">
+                            <b>{estimate.recordCount}</b> records found. Approx
+                            <b>{estimate.estimatedMb} MB</b> of data storage will be freed
+                            (estimate at about 2 KB per record).
+                        </p>
+                        <p class="slds-m-top_small">
+                            Steps: (1) CSV backup to Files, (2) copy to Big Object. Source records are
+                            <b>not</b> deleted until you approve the delete step.
+                        </p>
+                    </template>
+                    <template if:true={isDeleteModal}>
+                        <p>
+                            This will permanently delete the source <b>{job.Object_Name__c}</b> records that are
+                            verified in the Big Object, and empty them from the Recycle Bin.
+                        </p>
+                        <p class="slds-m-top_small">Verified archived records: <b>{job.Archived_Count__c}</b></p>
+                    </template>
+                    <template if:true={isRestoreModal}>
+                        <p>
+                            Restore <b>{job.Object_Name__c}</b> records of job <b>{job.Name}</b> from the Big Object.
+                            Dry run (sample of the first 1,000 archived records):
+                        </p>
+                        <ul class="slds-list_dotted slds-m-top_small">
+                            <li>Will be restored: <b>{restoreResult.restored}</b></li>
+                            <li>With warnings (missing parent / inactive owner cleared): <b>{restoreResult.warnings}</b></li>
+                            <li>Already restored earlier: <b>{restoreResult.alreadyRestored}</b></li>
+                            <li>Skipped, original still exists: <b>{restoreResult.originalStillExists}</b></li>
+                            <li>Will fail: <b>{restoreResult.failed}</b></li>
+                        </ul>
+                        <template for:each={restoreMessages} for:item="m">
+                            <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
+                        </template>
+                        <p class="slds-m-top_small">
+                            Restored records get <b>new Ids</b>; the original Id is saved in Legacy_Id__c. Triggers,
+                            flows and validation rules will run. Running restore again never creates duplicates.
+                        </p>
+                    </template>
+                </div>
+                <footer class="slds-modal__footer">
+                    <lightning-button label="Cancel" onclick={closeModal}></lightning-button>
+                    <lightning-button class="slds-m-left_x-small" variant={confirmVariant} label={confirmLabel}
+                        onclick={handleConfirm} disabled={isBusy}></lightning-button>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
+</template>

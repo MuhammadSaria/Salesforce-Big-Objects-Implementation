@@ -1,0 +1,14 @@
+<template>
+    <lightning-card title="Data Archive (Big Object)" icon-name="standard:data_streams">
+        <div class="slds-p-horizontal_medium">
+            <lightning-tabset variant="scoped">
+                <lightning-tab label="Archive Data" value="manage">
+                    <c-archive-manager></c-archive-manager>
+                </lightning-tab>
+                <lightning-tab label="View Archived Data" value="view">
+                    <c-archive-viewer></c-archive-viewer>
+                </lightning-tab>
+            </lightning-tabset>
+        </div>
+    </lightning-card>
+</template>

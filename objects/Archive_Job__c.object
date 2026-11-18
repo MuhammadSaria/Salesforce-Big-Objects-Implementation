@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <deploymentStatus>Deployed</deploymentStatus>
+    <enableActivities>false</enableActivities>
+    <enableHistory>false</enableHistory>
+    <enableReports>true</enableReports>
+    <fields>
+        <fullName>Object_Name__c</fullName>
+        <label>Object Name</label>
+        <length>60</length>
+        <required>false</required>
+        <type>Text</type>
+    </fields>
+    <fields>
+        <fullName>From_Date__c</fullName>
+        <label>From Date</label>
+        <required>false</required>
+        <type>Date</type>
+    </fields>
+    <fields>
+        <fullName>To_Date__c</fullName>
+        <label>To Date</label>
+        <required>false</required>
+        <type>Date</type>
+    </fields>
+    <fields>
+        <fullName>Record_Count__c</fullName>
+        <label>Record Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Estimated_MB__c</fullName>
+        <label>Estimated MB</label>
+        <precision>18</precision>
+        <scale>2</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Status__c</fullName>
+        <label>Status</label>
+        <required>false</required>
+        <type>Picklist</type>
+        <valueSet>
+            <restricted>true</restricted>
+            <valueSetDefinition>
+                <sorted>false</sorted>
+                <value><fullName>Pending</fullName><default>true</default><label>Pending</label></value>
+                <value><fullName>Backing Up</fullName><default>false</default><label>Backing Up</label></value>
+                <value><fullName>Backed Up</fullName><default>false</default><label>Backed Up</label></value>
+                <value><fullName>Archiving</fullName><default>false</default><label>Archiving</label></value>
+                <value><fullName>Archived</fullName><default>false</default><label>Archived</label></value>
+                <value><fullName>Deleting</fullName><default>false</default><label>Deleting</label></value>
+                <value><fullName>Deleted</fullName><default>false</default><label>Deleted</label></value>
+                <value><fullName>Restoring</fullName><default>false</default><label>Restoring</label></value>
+                <value><fullName>Restored</fullName><default>false</default><label>Restored</label></value>
+                <value><fullName>Failed</fullName><default>false</default><label>Failed</label></value>
+            </valueSetDefinition>
+        </valueSet>
+    </fields>
+    <fields>
+        <fullName>Backed_Up_Count__c</fullName>
+        <label>Backed Up Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Archived_Count__c</fullName>
+        <label>Archived Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Deleted_Count__c</fullName>
+        <label>Deleted Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Failed_Count__c</fullName>
+        <label>Failed / Not Verified Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Restored_Count__c</fullName>
+        <label>Restored Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Restore_Failed_Count__c</fullName>
+        <label>Restore Failed Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Error_Log__c</fullName>
+        <label>Error Log</label>
+        <length>32000</length>
+        <type>LongTextArea</type>
+        <visibleLines>6</visibleLines>
+    </fields>
+    <label>Archive Job</label>
+    <nameField>
+        <displayFormat>AJ-{0000}</displayFormat>
+        <label>Job Number</label>
+        <type>AutoNumber</type>
+    </nameField>
+    <pluralLabel>Archive Jobs</pluralLabel>
+    <searchLayouts></searchLayouts>
+    <sharingModel>ReadWrite</sharingModel>
+</CustomObject>

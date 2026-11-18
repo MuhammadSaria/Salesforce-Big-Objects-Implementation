@@ -1,0 +1,94 @@
+<template>
+    <lightning-card title="Archived Related Records" icon-name="standard:recycle_bin">
+        <div class="slds-p-horizontal_medium">
+            <p class="slds-text-color_weak slds-m-bottom_small">
+                Records related to this record that were archived (and usually deleted). Search them and restore the ones you need.
+            </p>
+
+            <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+                    <lightning-combobox label="Object" options={objectOptions} value={selectedObject}
+                        onchange={handleObjectChange}></lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+                    <lightning-input label="Search summary" value={searchText} onchange={handleTextChange}
+                        onkeyup={handleKey}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6">
+                    <lightning-input type="date" label="From (Created)" value={fromDate}
+                        onchange={handleFromChange}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6">
+                    <lightning-input type="date" label="To (Created)" value={toDate}
+                        onchange={handleToChange}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6 slds-align-bottom">
+                    <lightning-button variant="brand" label="Search" onclick={handleSearch}
+                        disabled={searchDisabled}></lightning-button>
+                </div>
+            </div>
+
+            <template if:true={isLoading}>
+                <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
+            </template>
+
+            <template if:true={errorMessage}>
+                <div class="slds-text-color_error slds-m-bottom_small">{errorMessage}</div>
+            </template>
+
+            <template if:true={searched}>
+                <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
+                    <p>
+                        {rows.length} archived record(s) found, {selectedCount} selected.
+                        <template if:true={maybeTruncated}>
+                            <b>Result limit reached; narrow the filters to see the rest.</b>
+                        </template>
+                    </p>
+                    <lightning-button label="Restore selected" icon-name="utility:undo" onclick={handleRestoreClick}
+                        disabled={restoreDisabled}></lightning-button>
+                </div>
+                <template if:true={hasRows}>
+                    <lightning-datatable key-field="key" data={rows} columns={columns} max-row-selection="50"
+                        selected-rows={selectedKeys} onrowselection={handleSelection}></lightning-datatable>
+                </template>
+                <template if:false={hasRows}>
+                    <p class="slds-text-color_weak slds-m-vertical_medium">No archived related records found.</p>
+                </template>
+            </template>
+        </div>
+    </lightning-card>
+
+    <!-- Restore confirmation -->
+    <template if:true={showRestore}>
+        <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <h2 class="slds-modal__title slds-hyphenate">Confirm Restore</h2>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <p>Dry run for <b>{restoreResult.total}</b> selected record(s):</p>
+                    <ul class="slds-list_dotted slds-m-top_small">
+                        <li>Will be restored: <b>{restoreResult.restored}</b></li>
+                        <li>With warnings (missing parent / inactive owner cleared): <b>{restoreResult.warnings}</b></li>
+                        <li>Already restored earlier: <b>{restoreResult.alreadyRestored}</b></li>
+                        <li>Skipped, original still exists: <b>{restoreResult.originalStillExists}</b></li>
+                        <li>Will fail: <b>{restoreResult.failed}</b></li>
+                    </ul>
+                    <template for:each={restoreMessages} for:item="m">
+                        <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
+                    </template>
+                    <p class="slds-m-top_small">
+                        Restored records get <b>new Ids</b> (original Id saved in Legacy_Id__c). Triggers, flows and
+                        validation rules will run.
+                    </p>
+                </div>
+                <footer class="slds-modal__footer">
+                    <lightning-button label="Cancel" onclick={closeRestore}></lightning-button>
+                    <lightning-button class="slds-m-left_x-small" variant="brand" label="Restore Now"
+                        onclick={handleRestoreConfirm} disabled={isLoading}></lightning-button>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
+</template>
