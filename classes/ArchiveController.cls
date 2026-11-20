@@ -1,6 +1,11 @@
 public with sharing class ArchiveController {
-    static final Set<String> ACTIVE_STATUSES = new Set<String>{ 'Pending', 'Backing Up', 'Archiving', 'Deleting', 'Restoring' };
+    static final Set<String> ACTIVE_STATUSES = new Set<String>{
+        'Pending', 'Backing Up', 'Archiving', 'Deleting', 'Restoring', 'Cleaning Up'
+    };
     static final Set<String> RESTORABLE_STATUSES = new Set<String>{ 'Archived', 'Deleted', 'Restored' };
+    static final Set<String> CLEANABLE_STATUSES = new Set<String>{ 'Deleted', 'Restored' };
+    static final Integer DEFAULT_CLEANUP_DAYS = 30;
+    static final Integer MAX_CLEANUP_DAYS = 3650;
     static final Integer MAX_RESTORE_DAYS = 3660;
     static final Integer MAX_SELECTED = 200;
     static final Integer DRY_RUN_SAMPLE = 1000;
@@ -127,7 +132,7 @@ public with sharing class ArchiveController {
         return [
             SELECT Id, Name, Object_Name__c, From_Date__c, To_Date__c, Record_Count__c, Estimated_MB__c,
                    Status__c, Backed_Up_Count__c, Archived_Count__c, Deleted_Count__c, Failed_Count__c,
-                   Restored_Count__c, Restore_Failed_Count__c, Error_Log__c
+                   Restored_Count__c, Restore_Failed_Count__c, Purged_Count__c, Error_Log__c
             FROM Archive_Job__c WHERE Id = :jobId
         ];
     }
@@ -177,6 +182,65 @@ public with sharing class ArchiveController {
         } catch (Exception e) {
             throw aura(e);
         }
+    }
+
+    // ---------- cleanup of restored archive rows ----------
+
+    /** Dry run for a whole job, based on a sample of its first archived rows. Nothing is removed. */
+    @AuraEnabled
+    public static ArchiveCleanupService.Result cleanupDryRunJob(Id jobId, Integer days) {
+        try {
+            Integer d = cleanupDays(days);
+            Archive_Job__c job = getCleanableJob(jobId);
+            String apiName = ArchiveService.describe(job.Object_Name__c).getName();
+            List<Archive_Record__b> rows = new List<Archive_Record__b>();
+            for (Archive_Record__b r : ArchiveStore.instance.read(apiName,
+                    ArchiveService.startOf(job.From_Date__c),
+                    ArchiveService.endExclusive(job.To_Date__c).addSeconds(-1), DRY_RUN_SAMPLE)) {
+                if (r.Job_Id__c == String.valueOf(jobId)) {
+                    rows.add(r);
+                }
+            }
+            return ArchiveCleanupService.process(apiName, rows, Datetime.now().addDays(-d), true);
+        } catch (Exception e) {
+            throw aura(e);
+        }
+    }
+
+    @AuraEnabled
+    public static void startCleanup(Id jobId, Integer days) {
+        try {
+            Integer d = cleanupDays(days);
+            Archive_Job__c job = getCleanableJob(jobId);
+            if (job.From_Date__c.daysBetween(job.To_Date__c) > MAX_RESTORE_DAYS) {
+                throw new ArchiveService.ArchiveException('Date range too large to clean up in one job.');
+            }
+            Long cutoffMs = Datetime.now().addDays(-d).getTime();
+            ArchiveService.updateJob(jobId, new Map<String, Object>{ 'Status__c' => 'Cleaning Up' });
+            Database.executeBatch(new ArchiveCleanupBatch(
+                job.Id, job.Object_Name__c, job.From_Date__c, job.To_Date__c, cutoffMs, job.Status__c), 1);
+        } catch (Exception e) {
+            throw aura(e);
+        }
+    }
+
+    static Integer cleanupDays(Integer days) {
+        Integer d = days == null ? DEFAULT_CLEANUP_DAYS : days;
+        if (d < 1 || d > MAX_CLEANUP_DAYS) {
+            throw new ArchiveService.ArchiveException('Days must be between 1 and ' + MAX_CLEANUP_DAYS + '.');
+        }
+        return d;
+    }
+
+    static Archive_Job__c getCleanableJob(Id jobId) {
+        Archive_Job__c job = [
+            SELECT Id, Object_Name__c, From_Date__c, To_Date__c, Status__c FROM Archive_Job__c WHERE Id = :jobId
+        ];
+        if (!CLEANABLE_STATUSES.contains(job.Status__c)) {
+            throw new ArchiveService.ArchiveException(
+                'Only jobs in Deleted or Restored status can be cleaned up (current: ' + job.Status__c + ').');
+        }
+        return job;
     }
 
     @AuraEnabled

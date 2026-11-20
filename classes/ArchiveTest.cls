@@ -44,6 +44,34 @@ private class ArchiveTest {
             return errs;
         }
 
+        public override List<String> deleteRows(List<Archive_Record__b> r) {
+            List<String> errs = new List<String>();
+            for (Archive_Record__b x : r) {
+                for (Integer i = rows.size() - 1; i >= 0; i--) {
+                    if (rows[i].Object_Name__c == x.Object_Name__c && rows[i].Created_Date__c == x.Created_Date__c
+                        && rows[i].Record_Id__c == x.Record_Id__c) {
+                        rows.remove(i);
+                    }
+                }
+                errs.add(null);
+            }
+            return errs;
+        }
+
+        public override List<String> deleteLinks(List<Archive_Link__b> r) {
+            List<String> errs = new List<String>();
+            for (Archive_Link__b x : r) {
+                for (Integer i = links.size() - 1; i >= 0; i--) {
+                    if (links[i].Parent_Id__c == x.Parent_Id__c && links[i].Object_Name__c == x.Object_Name__c
+                        && links[i].Created_Date__c == x.Created_Date__c && links[i].Record_Id__c == x.Record_Id__c) {
+                        links.remove(i);
+                    }
+                }
+                errs.add(null);
+            }
+            return errs;
+        }
+
         public override List<Archive_Link__b> readLinks(
             String parentId, String objName, Datetime fromDt, Datetime toDt, Integer maxRows
         ) {
@@ -414,12 +442,51 @@ private class ArchiveTest {
         System.assertEquals(1, real.restored, String.join(real.messages, '; '));
         System.assertEquals(1, [SELECT COUNT() FROM Task WHERE WhatId = :a.Id], 'back under its parent');
 
-        Map<String, String> statusByKey = new Map<String, String>();
-        for (ArchiveRelatedController.RelatedRow r : ArchiveRelatedController.searchRelated(a.Id, null, null, null, null)) {
-            statusByKey.put(r.key, r.status);
-        }
-        System.assertEquals('Restored', statusByKey.get(all[0].key));
-        System.assertEquals('Archived', statusByKey.get(all[1].key));
+        System.assertEquals(1, [SELECT COUNT() FROM AsyncApexJob WHERE ApexClass.Name = 'ArchivePurgeJob'],
+            'a purge of the restored record was queued');
+        // Run what the queued job does (a queueable cannot run here: Test.startTest was already used).
+        ArchivePurgeJob.purge(
+            new List<Archive_Record__b>{ new Archive_Record__b(Object_Name__c = 'Task',
+                Created_Date__c = all[0].createdDate, Record_Id__c = all[0].recordId) },
+            new List<Archive_Link__b>{ new Archive_Link__b(Parent_Id__c = String.valueOf(a.Id),
+                Object_Name__c = 'Task', Created_Date__c = all[0].createdDate, Record_Id__c = all[0].recordId) });
+        System.assertEquals(1, ms.rows.size(), 'the restored record left the archive');
+        System.assertEquals(1, ms.links.size(), 'and so did its link row');
+        List<ArchiveRelatedController.RelatedRow> left = ArchiveRelatedController.searchRelated(a.Id, null, null, null, null);
+        System.assertEquals(1, left.size());
+        System.assertEquals(all[1].key, left[0].key);
+    }
+
+    @IsTest
+    static void relatedSearchHidesAndPurgesRecordsRestoredEarlier() {
+        MockStore ms = setup(0);
+        Account a = archiveChildrenOfAccount(ms);
+        String firstId = ms.rows[0].Record_Id__c; // restored by some other route; the other still exists
+        delete [SELECT Id FROM Task WHERE Id = :firstId];
+        insert new Task(Subject = 'back', WhatId = a.Id, Legacy_Id__c = firstId);
+
+        List<ArchiveRelatedController.RelatedRow> shown =
+            ArchiveRelatedController.searchRelated(a.Id, null, null, null, null);
+        System.assertEquals(0, shown.size(), 'existing / restored records are not listed');
+        System.assertEquals(1, ms.rows.size(), 'the restored one was removed from the archive');
+    }
+
+    @IsTest
+    static void purgeJobRemovesRowsAndLinks() {
+        MockStore ms = setup(0);
+        Account a = archiveChildrenOfAccount(ms);
+        List<Archive_Record__b> restored = new List<Archive_Record__b>{ ms.rows[0] };
+        Archive_Link__b l = ms.links[0];
+        new ArchivePurgeJob(
+            new List<Archive_Record__b>{ new Archive_Record__b(Object_Name__c = 'Task',
+                Created_Date__c = restored[0].Created_Date__c, Record_Id__c = restored[0].Record_Id__c) },
+            new List<Archive_Link__b>{ new Archive_Link__b(Parent_Id__c = l.Parent_Id__c, Object_Name__c = 'Task',
+                Created_Date__c = l.Created_Date__c, Record_Id__c = l.Record_Id__c) }
+        ).execute(null);
+        ArchivePurgeJob.enqueueFor('Task', restored); // queues without error
+        System.assertEquals(1, ms.rows.size());
+        System.assertEquals(1, ms.links.size());
+        ArchivePurgeJob.enqueueFor('Task', new List<Archive_Record__b>()); // nothing to do
     }
 
     @IsTest
@@ -464,6 +531,138 @@ private class ArchiveTest {
         ArchiveRestoreService.Result missing = ArchiveRelatedController.dryRunRestore(
             new List<String>{ 'Task|' + Datetime.now().getTime() + '|00T000000000000AAA' });
         System.assertEquals(1, missing.failed);
+    }
+
+    // ---------- cleanup of restored archive rows ----------
+
+    static List<String> seedArchiveWithLinks(MockStore ms, Id jobId, Account parent) {
+        seedArchive(ms, jobId);
+        List<String> ids = new List<String>();
+        for (Archive_Record__b b : ms.rows) {
+            ids.add(b.Record_Id__c);
+            ms.links.add(new Archive_Link__b(
+                Parent_Id__c = String.valueOf(parent.Id), Object_Name__c = 'Task',
+                Created_Date__c = b.Created_Date__c, Record_Id__c = b.Record_Id__c));
+        }
+        return ids;
+    }
+
+    @IsTest
+    static void cleanupRemovesOnlyOldRestoredRowsAndTheirLinks() {
+        MockStore ms = setup(0);
+        Account a = new Account(Name = 'Parent');
+        insert a;
+        insert new List<Task>{ new Task(Subject = 'One', WhatId = a.Id), new Task(Subject = 'Two', WhatId = a.Id) };
+        Archive_Job__c job = newJob();
+        List<String> ids = seedArchiveWithLinks(ms, job.Id, a);
+        delete [SELECT Id FROM Task];
+
+        // Restore only the first record, then make that restored copy look 40 days old.
+        insert new Task(Subject = 'One', WhatId = a.Id, Legacy_Id__c = ids[0]); // restored earlier
+        Test.setCreatedDate([SELECT Id FROM Task WHERE Legacy_Id__c = :ids[0]].Id, Datetime.now().addDays(-40));
+        job.Status__c = 'Restored';
+        update job;
+
+        ArchiveCleanupService.Result dry = ArchiveController.cleanupDryRunJob(job.Id, 30);
+        System.assertEquals(2, dry.total);
+        System.assertEquals(1, dry.purged);
+        System.assertEquals(1, dry.notRestored);
+        System.assertEquals(2, ms.rows.size(), 'dry run must not remove anything');
+
+        Test.startTest();
+        ArchiveController.startCleanup(job.Id, 30);
+        Test.stopTest();
+
+        System.assertEquals(1, ms.rows.size());
+        System.assertEquals(ids[1], ms.rows[0].Record_Id__c, 'the record that was NOT restored must be kept');
+        System.assertEquals(1, ms.links.size());
+        System.assertEquals(ids[1], ms.links[0].Record_Id__c);
+        Archive_Job__c r = ArchiveController.getJob(job.Id);
+        System.assertEquals('Restored', r.Status__c, 'status goes back to what it was');
+        System.assertEquals(1, r.Purged_Count__c);
+        System.assert(r.Error_Log__c.contains('CLEANUP:'));
+        System.assertEquals(1, [SELECT COUNT() FROM Task], 'the restored record in Salesforce is untouched');
+    }
+
+    @IsTest
+    static void cleanupKeepsRecentlyRestoredAndUnrestoredRows() {
+        MockStore ms = setup(0);
+        Account a = new Account(Name = 'Parent');
+        insert a;
+        insert new List<Task>{ new Task(Subject = 'One', WhatId = a.Id), new Task(Subject = 'Two', WhatId = a.Id) };
+        Archive_Job__c job = newJob();
+        List<String> ids = seedArchiveWithLinks(ms, job.Id, a);
+        delete [SELECT Id FROM Task];
+        insert new Task(Subject = 'One', WhatId = a.Id, Legacy_Id__c = ids[0]); // just restored
+        job.Status__c = 'Deleted';
+        update job;
+
+        ArchiveCleanupService.Result dry = ArchiveController.cleanupDryRunJob(job.Id, 30);
+        System.assertEquals(0, dry.purged);
+        System.assertEquals(1, dry.tooRecent);
+        System.assertEquals(1, dry.notRestored);
+
+        Test.startTest();
+        ArchiveController.startCleanup(job.Id, 30);
+        Test.stopTest();
+
+        System.assertEquals(2, ms.rows.size(), 'nothing may be removed');
+        System.assertEquals(2, ms.links.size());
+        System.assertEquals('Deleted', ArchiveController.getJob(job.Id).Status__c);
+    }
+
+    @IsTest
+    static void cleanupKeepsArchiveWhenRestoredCopyWasDeletedAgain() {
+        MockStore ms = setup(0);
+        Archive_Job__c job = newJob();
+        insert new Task(Subject = 'One');
+        seedArchive(ms, job.Id);
+        String id = ms.rows[0].Record_Id__c;
+        delete [SELECT Id FROM Task];
+        insert new Task(Subject = 'One', Legacy_Id__c = id); // restored earlier
+        delete [SELECT Id FROM Task]; // restored copy deleted again: the archive is the only copy
+        job.Status__c = 'Restored';
+        update job;
+
+        ArchiveCleanupService.Result dry = ArchiveController.cleanupDryRunJob(job.Id, 1);
+        System.assertEquals(0, dry.purged);
+        System.assertEquals(1, dry.notRestored);
+    }
+
+    @IsTest
+    static void cleanupRejectsBadInput() {
+        setup(0);
+        Archive_Job__c job = newJob(); // status Backing Up
+        try {
+            ArchiveController.cleanupDryRunJob(job.Id, 30);
+            System.assert(false, 'should have thrown');
+        } catch (AuraHandledException e) {
+            System.assert(e.getMessage().contains('Deleted or Restored'));
+        }
+        job.Status__c = 'Restored';
+        update job;
+        try {
+            ArchiveController.startCleanup(job.Id, 0);
+            System.assert(false, 'should have thrown');
+        } catch (AuraHandledException e) {
+            System.assert(e.getMessage().contains('between 1 and'));
+        }
+        try {
+            ArchiveController.cleanupDryRunJob(job.Id, 5000);
+            System.assert(false, 'should have thrown');
+        } catch (AuraHandledException e) {
+            System.assert(e.getMessage().contains('between 1 and'));
+        }
+        System.assertEquals('Restored', ArchiveController.getJob(job.Id).Status__c, 'a refused request changes nothing');
+    }
+
+    @IsTest
+    static void realStoreDeleteWithEmptyList() {
+        ArchiveStore real = new ArchiveStore();
+        System.assertEquals(0, real.deleteRows(new List<Archive_Record__b>()).size());
+        System.assertEquals(0, real.deleteLinks(new List<Archive_Link__b>()).size());
+        // Note: deleting a row that does not exist makes the platform throw an uncatchable
+        // "Internal Salesforce.com Query Error" in tests, so only empty lists are used here.
     }
 
     @IsTest

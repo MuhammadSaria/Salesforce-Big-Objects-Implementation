@@ -14,7 +14,6 @@ export default class ArchivedRelatedList extends LightningElement {
 
     objectOptions = [{ label: 'All objects', value: ALL }];
     selectedObject = ALL;
-    searchText = '';
     fromDate;
     toDate;
     rows = [];
@@ -30,7 +29,6 @@ export default class ArchivedRelatedList extends LightningElement {
         { label: 'Summary', fieldName: 'summary' },
         { label: 'Created Date', fieldName: 'createdDate', type: 'date', typeAttributes: {
             year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' } },
-        { label: 'Status', fieldName: 'status' },
         { label: 'Source Record Id', fieldName: 'recordId' }
     ];
 
@@ -70,19 +68,11 @@ export default class ArchivedRelatedList extends LightningElement {
     handleObjectChange(e) {
         this.selectedObject = e.detail.value;
     }
-    handleTextChange(e) {
-        this.searchText = e.target.value;
-    }
     handleFromChange(e) {
         this.fromDate = e.target.value;
     }
     handleToChange(e) {
         this.toDate = e.target.value;
-    }
-    handleKey(e) {
-        if (e.key === 'Enter' && !this.searchDisabled) {
-            this.handleSearch();
-        }
     }
 
     async handleSearch() {
@@ -95,7 +85,7 @@ export default class ArchivedRelatedList extends LightningElement {
                 childObject: this.selectedObject === ALL ? null : this.selectedObject,
                 fromDate: this.fromDate || null,
                 toDate: this.toDate || null,
-                searchText: this.searchText
+                searchText: null
             });
             this.searched = true;
         } catch (e) {

@@ -57,6 +57,7 @@
                 <value><fullName>Deleted</fullName><default>false</default><label>Deleted</label></value>
                 <value><fullName>Restoring</fullName><default>false</default><label>Restoring</label></value>
                 <value><fullName>Restored</fullName><default>false</default><label>Restored</label></value>
+                <value><fullName>Cleaning Up</fullName><default>false</default><label>Cleaning Up</label></value>
                 <value><fullName>Failed</fullName><default>false</default><label>Failed</label></value>
             </valueSetDefinition>
         </valueSet>
@@ -104,6 +105,15 @@
     <fields>
         <fullName>Restore_Failed_Count__c</fullName>
         <label>Restore Failed Count</label>
+        <precision>18</precision>
+        <scale>0</scale>
+        <required>false</required>
+        <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Purged_Count__c</fullName>
+        <label>Archive Rows Removed</label>
+        <description>Archive rows removed from the Big Object by the cleanup step (records that were restored).</description>
         <precision>18</precision>
         <scale>0</scale>
         <required>false</required>

@@ -6,19 +6,15 @@
             </p>
 
             <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_small">
-                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
                     <lightning-combobox label="Object" options={objectOptions} value={selectedObject}
                         onchange={handleObjectChange}></lightning-combobox>
                 </div>
                 <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
-                    <lightning-input label="Search summary" value={searchText} onchange={handleTextChange}
-                        onkeyup={handleKey}></lightning-input>
-                </div>
-                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6">
                     <lightning-input type="date" label="From (Created)" value={fromDate}
                         onchange={handleFromChange}></lightning-input>
                 </div>
-                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
                     <lightning-input type="date" label="To (Created)" value={toDate}
                         onchange={handleToChange}></lightning-input>
                 </div>
@@ -77,10 +73,6 @@
                     <template for:each={restoreMessages} for:item="m">
                         <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
                     </template>
-                    <p class="slds-m-top_small">
-                        Restored records get <b>new Ids</b> (original Id saved in Legacy_Id__c). Triggers, flows and
-                        validation rules will run.
-                    </p>
                 </div>
                 <footer class="slds-modal__footer">
                     <lightning-button label="Cancel" onclick={closeRestore}></lightning-button>

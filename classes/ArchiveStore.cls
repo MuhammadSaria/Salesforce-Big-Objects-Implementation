@@ -59,6 +59,35 @@ public virtual with sharing class ArchiveStore {
         ];
     }
 
+    /**
+     * Permanently removes archive rows. Each row must carry ALL index fields
+     * (Object_Name__c, Created_Date__c, Record_Id__c). Same result convention as write().
+     */
+    public virtual List<String> deleteRows(List<Archive_Record__b> rows) {
+        return removeRows(rows);
+    }
+
+    /** Permanently removes parent-link rows. Each row must carry all four index fields. */
+    public virtual List<String> deleteLinks(List<Archive_Link__b> rows) {
+        return removeRows(rows);
+    }
+
+    private static List<String> removeRows(List<SObject> rows) {
+        List<String> errors = new List<String>();
+        try {
+            List<Database.DeleteResult> results = Database.deleteImmediate(rows);
+            for (Database.DeleteResult r : results) {
+                errors.add(r.isSuccess() ? null : r.getErrors()[0].getMessage());
+            }
+        } catch (Exception e) {
+            errors.clear();
+            for (Integer i = 0; i < rows.size(); i++) {
+                errors.add(e.getMessage());
+            }
+        }
+        return errors;
+    }
+
     private static List<String> insertRows(List<SObject> rows) {
         List<String> errors = new List<String>();
         try {

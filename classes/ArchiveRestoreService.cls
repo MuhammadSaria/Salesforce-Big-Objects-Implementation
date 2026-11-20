@@ -172,7 +172,10 @@ public with sharing class ArchiveRestoreService {
             res.restored = toUpsert.size();
             return res;
         }
+        // Records restored earlier are no longer "archived": remove them from the archive too.
+        Set<String> done = new Set<String>(already);
         if (toUpsert.isEmpty()) {
+            removeFromArchive(name, rows, done);
             return res;
         }
 
@@ -183,12 +186,28 @@ public with sharing class ArchiveRestoreService {
         for (Integer i = 0; i < results.size(); i++) {
             if (results[i].isSuccess()) {
                 res.restored++;
+                done.add((String) typed[i].get(LEGACY_FIELD));
             } else {
                 res.failed++;
                 res.note(typed[i].get(LEGACY_FIELD) + ': ' + results[i].getErrors()[0].getMessage());
             }
         }
+        removeFromArchive(name, rows, done);
         return res;
+    }
+
+    /** A restored record leaves the archive: queue removal of its record + link rows. */
+    static void removeFromArchive(String name, List<Archive_Record__b> rows, Set<String> restoredIds) {
+        if (restoredIds.isEmpty()) {
+            return;
+        }
+        List<Archive_Record__b> gone = new List<Archive_Record__b>();
+        for (Archive_Record__b r : rows) {
+            if (restoredIds.contains(r.Record_Id__c)) {
+                gone.add(r);
+            }
+        }
+        ArchivePurgeJob.enqueueFor(name, gone);
     }
 
     static Schema.DescribeFieldResult fieldDescribe(

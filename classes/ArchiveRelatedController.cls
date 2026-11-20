@@ -76,12 +76,30 @@ public with sharing class ArchiveRelatedController {
                 idsByObject.get(r.objectName).add(r.recordId);
             }
             Map<String, String> statusById = statuses(idsByObject);
+            // Only records that are really gone are listed. A record that exists in Salesforce
+            // (still there, or already restored) is not "archived" any more, so it is not shown.
+            // Rows left behind by an earlier restore are removed from the archive here.
+            List<RelatedRow> shown = new List<RelatedRow>();
+            List<Archive_Record__b> staleRecords = new List<Archive_Record__b>();
+            List<Archive_Link__b> staleLinks = new List<Archive_Link__b>();
             for (RelatedRow r : rows) {
-                if (statusById.containsKey(r.recordId)) {
-                    r.status = statusById.get(r.recordId);
+                String st = statusById.get(r.recordId);
+                if (st == null) {
+                    shown.add(r);
+                } else if (st == 'Restored') {
+                    staleRecords.add(new Archive_Record__b(
+                        Object_Name__c = r.objectName, Created_Date__c = r.createdDate, Record_Id__c = r.recordId));
+                    staleLinks.add(new Archive_Link__b(
+                        Parent_Id__c = String.valueOf(parentId), Object_Name__c = r.objectName,
+                        Created_Date__c = r.createdDate, Record_Id__c = r.recordId));
                 }
             }
-            return rows;
+            try {
+                ArchivePurgeJob.purge(staleRecords, staleLinks); // no DML in this transaction
+            } catch (Exception e) {
+                System.debug(LoggingLevel.WARN, 'Archive purge skipped: ' + e.getMessage());
+            }
+            return shown;
         } catch (Exception e) {
             throw aura(e);
         }

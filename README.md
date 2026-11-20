@@ -203,6 +203,35 @@ The user selects records, reviews the dry run and confirms. The result appears a
 4. Only writable fields are copied. System and read-only fields are ignored, and values are converted back to the right type.
 5. The original record Id is saved in the **Legacy Id** field of the new record.
 6. Records are saved with an upsert on Legacy Id. One failed record does not stop the others.
+7. **Restored records leave the archive.** After a successful restore, the archive row and the parent link row of each restored record are removed from the Big Object. This is queued as a small background job (a Big Object delete cannot run in the same step as the save). If a restore fails for a record, its archive copy stays.
+
+### 5.7 Cleaning up restored records (optional, admin step)
+
+After a restore, the archived copy stays in the Big Object. It is a safety net, but it also keeps growing the archive with data that is already back in Salesforce. The **cleanup** step removes those redundant archive rows.
+
+**Current state:** the cleanup is built, deployed and tested on the server side, but its button is **hidden in the screen for now**. To show it again, set `SHOW_CLEANUP` to `true` at the top of `lwc/archiveManager/archiveManager.js` and redeploy.
+
+**How to run it (once the button is shown):** select a job in status Deleted or Restored, click **Clean up restored records**, review the dry run, and confirm.
+
+**A row is removed only when all of these are true**
+
+- A record with a Legacy Id equal to the row's original Id exists in Salesforce, so the record really was restored.
+- That restored record is **older than the number of days you choose** (default 30, minimum 1). This protects a fresh restore from being cleaned up straight away.
+
+**A row is always kept when**
+
+- It was never restored.
+- It was restored, but the restored copy is newer than the chosen number of days.
+- The restored copy was deleted again. The archive is then the only copy.
+
+**What it does**
+
+1. The dry run reads a sample of the job's first 1,000 archive rows and shows how many would be removed, and how many are kept and why. Nothing is removed.
+2. On confirm, the status becomes Cleaning Up and a background process works through the job in daily windows, with the same continuation logic as the restore.
+3. For each window it reads the Big Object once, checks which records have an old enough restored copy, then deletes the matching **parent link rows first** and the **archive rows second**. If a delete fails halfway, the record is still in the archive and restorable from the Viewer.
+4. At the end the job shows **Archive Rows Removed**, the status goes back to what it was, and a `CLEANUP:` summary is added to the error log.
+
+**Important:** removed archive rows cannot be recovered. The restored records in Salesforce are not touched. The CSV backup files are not touched either.
 
 ---
 
@@ -227,22 +256,21 @@ For every archived record, one Archive Link row is written per parent lookup, su
 | Control | Purpose |
 | --- | --- |
 | Object | Filter by child object (default: all objects) |
-| Search summary | Filter by text in the record's summary |
 | From / To (Created) | Filter by original created date |
-| Table | Object, summary, created date, status, source record Id |
+| Table | Object, summary, created date, source record Id |
 | Restore selected | Dry run popup, then restore (up to 50 at a time) |
 
-**Status column**
+**Only archived records are listed.** A row appears only if its record is really gone from Salesforce. There is no Status column.
 
-- **Archived:** deleted from Salesforce, can be restored.
-- **Restored:** already brought back earlier.
-- **Exists:** the original is still in Salesforce.
+- If the original record still exists in Salesforce (archived but not deleted), the row is hidden but stays in the archive.
+- If the record was restored earlier, its leftover archive and link rows are removed the next time the list is opened.
+- Restoring from the list removes the restored records from the archive.
 
 ### How it works
 
 1. On load it reads Archive Link by the page record's Id (a fast index lookup).
-2. Filters by object, date and text. The date range is applied in the database when an object is chosen, otherwise in memory.
-3. Checks each row's status against the source object and Legacy Id.
+2. Filters by object and date. The date range is applied in the database when an object is chosen, otherwise in memory.
+3. Checks each row against the source object and Legacy Id. Rows whose record exists or was restored are not shown, and restored ones are removed from the archive.
 4. On restore it first does all Big Object reads, then rebuilds the records through the same restore logic as the viewer. This respects the rule that no Big Object read can follow a save.
 5. After a restore it refreshes the page's standard related lists.
 
@@ -308,7 +336,7 @@ JSON has no concept of date or lookup, so the tool reads the object's current fi
 | `Archive_Link__b` | Big Object | Finds archived records from their parent. One row per parent lookup |
 | `Archive_Job__c` | Custom object | One record per archive run. Status, counts, estimate, error log, CSV backup files |
 | `Archivable_Object__mdt` | Custom metadata | The approved list of objects. Adding an object is a configuration change |
-| `Legacy_Id__c` | Field on Task and Event (on the Activity object) | Stores the original Id on a restored record. Makes restore repeatable |
+| `Legacy_Id__c` | Text 18 field, External Id, Unique, on 271 of the 341 approved objects (Task and Event share it through the Activity object) | Stores the original Id on a restored record. Makes restore repeatable |
 
 ### 8.2 Apex classes
 
@@ -323,7 +351,10 @@ JSON has no concept of date or lookup, so the tool reads the object's current fi
 | `ArchiveDeleteBatch` | Stage 3 | Deletes only records verified in the archive, empties the Recycle Bin |
 | `ArchiveRestoreService` | Restore logic | Rebuilds records from JSON with dry run, duplicate protection and related record checks |
 | `ArchiveRestoreBatch` | Restore at scale | Restores a whole job in daily windows with automatic continuation |
-| `ArchiveTest` | Tests | 20 automated tests using a mock Big Object |
+| `ArchivePurgeJob` | Restore clean-up | Queued after each restore. Removes the restored records' archive rows and parent link rows from the Big Object |
+| `ArchiveCleanupService` | Cleanup logic | Decides which archive rows are safe to remove (restored copy exists and is old enough) and removes them with their link rows |
+| `ArchiveCleanupBatch` | Cleanup at scale | Cleans a whole job in daily windows with automatic continuation |
+| `ArchiveTest` | Tests | 27 automated tests using a mock Big Object |
 
 **How the classes connect**
 
@@ -331,12 +362,13 @@ JSON has no concept of date or lookup, so the tool reads the object's current fi
 ArchiveController
   startArchive -> ArchiveBackupBatch -> ArchiveBatch -> ArchiveStore (write, writeLinks)
   startDelete  -> ArchiveDeleteBatch -> ArchiveStore (read)
-  startRestore -> ArchiveRestoreBatch -> ArchiveRestoreService
+  startRestore -> ArchiveRestoreBatch -> ArchiveRestoreService -> ArchivePurgeJob (removes restored rows)
+  startCleanup -> ArchiveCleanupBatch -> ArchiveCleanupService -> ArchiveStore (read, deleteLinks, deleteRows)
   search / restore selected -> ArchiveStore (read), ArchiveRestoreService
 
 ArchiveRelatedController
   search -> ArchiveStore (readLinks)
-  restore -> ArchiveStore (read) -> ArchiveRestoreService
+  restore -> ArchiveStore (read) -> ArchiveRestoreService -> ArchivePurgeJob
 
 All classes use ArchiveService for shared rules.
 ```
@@ -355,6 +387,17 @@ All classes use ArchiveService for shared rules.
 ### 8.4 Approved objects
 
 The Archivable Object list holds **341 objects**: standard and custom data objects. Setup, security and system objects are excluded on purpose (for example PermissionSet, ObjectPermissions, Group, Oauth objects, Localization objects, Data Cloud, Devops and Calculation objects, and the tool's own `Archive_Job__c`). To add or remove an object, add or delete a record of the custom metadata type. Restore additionally needs the Legacy Id field on that object.
+
+**Legacy Id coverage.** The Legacy Id field exists on **271 of the 341** approved objects, including Account, Contact, Case, Opportunity, Lead, Campaign Member and all custom and managed-package objects. It is in the Archive Admin permission set for all of them.
+
+**70 objects cannot have it.** Salesforce does not allow custom fields on them, so they can be archived and deleted but **cannot be restored**. Consider removing them from the approved list. They are:
+
+- Content and files: Attachment, ContentAsset, ContentDistribution, ContentFolder, ContentNote, ContentTaxonomy, ContentTaxonomyRelatedTerm, ContentTaxonomyTerm, ContentTaxonomyTermRelatedTerm, Document, Note, EnhancedLetterhead
+- Feed and groups: FeedItem, FeedComment, IdeaComment, CollaborationGroup, CollaborationGroupMember, CollaborationGroupMemberRequest, CollaborationGroupRecord, CollaborationInvitation, Topic, TopicAssignment, Vote
+- Case and email: CaseComment, CaseContactRole, CaseSolution, CaseTeamMember, CaseTeamTemplate, CaseTeamTemplateMember, CaseTeamTemplateRecord, EmailMessageRelation, EmailTemplate, EventRelation, ListEmail, ListEmailIndividualRecipient, ListEmailRecipientSource, ListEmailSentResult, MacroInstruction
+- Roles and partners: AccountContactRole, AccountPartner, ContractContactRole, OpportunityCompetitor, OpportunityContactRole, OpportunityPartner, Partner
+- Action plans and lists: ActionPlanItem, ActionPlanItemDependency, ActionPlanTemplate, ActionPlanTemplateItem, ActionPlanTemplateItemValue, ActionPlanTemplateVersion, ActionPlnTmplItmDependency, ActionableList, ActionableListAssignment, ActionableListDefFltrCond, ActionableListDefFltrCrit, ActionableListDtastClmnUsr, ActionableListFilterCondition, ActionableListFilterCriteria
+- Other: ActivationTrgtIntOrgAccess, CalendarView, CategoryData, ConferenceNumber, Holiday, LiveChatTranscriptEvent, PaymentGatewayLog, ProductSellingModelOption, RecommendationResponse, SearchPromotionRule, TodayGoal
 
 ---
 
@@ -384,9 +427,9 @@ The Archivable Object list holds **341 objects**: standard and custom data objec
 
 ### 9.3 Archive Job (custom object)
 
-Auto-number name `AJ-0001`. Fields: Object Name, From Date, To Date, Record Count, Estimated MB, Status, Backed Up Count, Archived Count, Deleted Count, Failed Count, Restored Count, Restore Failed Count, Error Log.
+Auto-number name `AJ-0001`. Fields: Object Name, From Date, To Date, Record Count, Estimated MB, Status, Backed Up Count, Archived Count, Deleted Count, Failed Count, Restored Count, Restore Failed Count, Archive Rows Removed, Error Log.
 
-**Statuses:** Pending, Backing Up, Backed Up, Archiving, Archived, Deleting, Deleted, Restoring, Restored, Failed.
+**Statuses:** Pending, Backing Up, Backed Up, Archiving, Archived, Deleting, Deleted, Restoring, Restored, Cleaning Up, Failed.
 
 ---
 
@@ -441,17 +484,19 @@ The project is in metadata (mdapi) format, deployed to the ALM UK sandbox.
 **Adding a new object to the tool**
 
 1. Add a Custom Metadata record of type Archivable Object with the object's API name.
-2. To make restore work, add the **Legacy Id** field (Text 18, External Id, Unique) to that object and give the permission set access to it.
+2. To make restore work, add the **Legacy Id** field (Text 18, External Id, Unique) to that object and give the permission set access to it. In a metadata deploy, list the field as a `CustomField` member in `package.xml` (for custom objects, listing the whole object would require its label).
 
 ---
 
 ## 12. Testing
 
-- **Unit tests:** 20 tests in `ArchiveTest`, all passing. They cover estimates, the allow-list, date validation, each stage, failed writes, the delete safety check, restore (job and selected), type conversion, idempotent restore, parent link writing, link failure handling, and the related records search and restore.
-- **Coverage:** ArchiveStore 86%, ArchiveRestoreBatch 80%, ArchiveRestoreService 88%, ArchiveBackupBatch 86%, ArchiveController 90%, ArchiveService 91%, ArchiveDeleteBatch 94%, ArchiveBatch 95%, ArchiveRelatedController 96%. All above the 75% production requirement.
+- **Unit tests:** 27 tests in `ArchiveTest`, all passing. They cover estimates, the allow-list, date validation, each stage, failed writes, the delete safety check, restore (job and selected), type conversion, idempotent restore, parent link writing, link failure handling, the related records search and restore, removal of restored records from the archive, hiding of existing or restored records, and the cleanup rules (only old restored rows are removed, recent and unrestored rows are kept, a record deleted again keeps its archive, bad input is refused).
+- **Coverage:** ArchiveStore 80%, ArchiveRestoreBatch 80%, ArchiveCleanupBatch 80%, ArchiveCleanupService 85%, ArchiveRestoreService 88%, ArchiveBackupBatch 86%, ArchiveService 91%, ArchiveController 92%, ArchiveDeleteBatch 94%, ArchiveBatch 95%, ArchiveRelatedController 96%. All above the 75% production requirement.
+- **Test limitation:** deleting or inserting a Big Object row that does not exist, from a unit test, crashes with an uncatchable platform error, so the real Big Object write and delete are only covered with empty lists in unit tests. They are verified in the end-to-end run below.
 - **End-to-end in the sandbox, with real Big Objects**
   - Archive, delete and restore of test Tasks, including a whole-job restore and a repeat restore that created no duplicates.
-  - Parent link rows written for a test Account's Tasks, search by parent with the object, date and text filters, dry run, restore, and the status changing to Restored.
+  - Parent link rows written for a test Account's Tasks, search by parent with the object and date filters, dry run, restore, and the status changing to Restored.
+  - Cleanup on real data: the dry run correctly kept restored copies that were too recent, and the real delete removed the archive rows and their parent link rows for the restored test Tasks, with 0 failures. The restored Tasks in Salesforce were untouched and the Related Records tab then showed no rows for that Account.
 
 ---
 
@@ -483,7 +528,9 @@ The project is in metadata (mdapi) format, deployed to the ALM UK sandbox.
 - **Triggers, flows and automation run** on restored records.
 - **Child records and files are not restored.** Only the archived record itself returns.
 - **Missing related records are cleared**, with a warning.
-- **Restore needs the Legacy Id field.** Today it exists only on Task and Event. Other objects archive and delete, but restore stops with a clear message until the field is added.
+- **Restored records are removed from the archive.** After a successful restore their archive and link rows are deleted (queued job, a few seconds later). The archive no longer holds them, so a second restore of the same record is not possible. The CSV backup files are not touched. Because of this, the separate cleanup step (5.7) is rarely needed.
+- **Restore needs the Legacy Id field.** It exists on 271 of the 341 approved objects. The other 70 (listed in section 8.4) cannot have custom fields, so they can be archived and deleted but not restored. Restore stops with a clear message for them.
+- **Cleanup is permanent and needs the Legacy Id field.** It removes archive rows (and their parent link rows) only for records that were restored and are old enough. Those rows cannot be recovered, and restoring the same job again later finds fewer rows. The dry run is based on a sample of the job's first 1,000 archive rows, while the real run covers the whole job. Restoring selected records does not update the job's counts, but cleanup still recognises those records as restored.
 - **A whole-job restore reuses the same Archive Job.** Its restored and failed counts show the latest restore only. Restoring selected records does not create a job record.
 
 ### 13.4 Object scope
@@ -506,7 +553,8 @@ The project is in metadata (mdapi) format, deployed to the ALM UK sandbox.
 
 ## 14. Before Production
 
-- [ ] Add the Legacy Id field to every object that must be restorable, and give the Archive Admin permission set access to it.
+- [ ] Remove from the approved list the 70 objects that cannot have a Legacy Id field (section 8.4), unless losing the ability to restore them is acceptable.
+- [ ] Deploying 269 new custom fields to production touches many objects, including managed-package ones. Plan a deployment window and test in a full sandbox first.
 - [ ] Choose the first objects to archive. Start with objects that have no child records, such as Task, Event and log-type custom objects.
 - [ ] Run a trial archive on a small date range. Check the CSV backup, check the rows in the viewer, run delete and confirm the storage drop.
 - [ ] Test a restore on the trial data, including a record whose related record no longer exists.

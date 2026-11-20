@@ -40,11 +40,16 @@
                 <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Failed / unverified: <b>{job.Failed_Count__c}</b></div>
                 <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Restored: <b>{job.Restored_Count__c}</b></div>
                 <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Restore failed: <b>{job.Restore_Failed_Count__c}</b></div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5">Archive rows removed: <b>{job.Purged_Count__c}</b></div>
             </div>
             <template if:true={canRestore}>
                 <div class="slds-m-top_medium">
                     <lightning-button variant="neutral" label="Restore this job" icon-name="utility:undo"
                         onclick={openRestoreModal} disabled={isBusy}></lightning-button>
+                    <template if:true={canCleanup}>
+                        <lightning-button class="slds-m-left_x-small" variant="neutral" label="Clean up restored records"
+                            icon-name="utility:delete" onclick={openCleanupModal} disabled={isBusy}></lightning-button>
+                    </template>
                 </div>
             </template>
             <template if:true={hasFiles}>
@@ -96,15 +101,8 @@
                     <template if:true={isArchiveModal}>
                         <p>Object: <b>{estimate.objectLabel}</b></p>
                         <p>Date range: <b>{fromDate}</b> to <b>{toDate}</b></p>
-                        <p class="slds-m-top_small">
-                            <b>{estimate.recordCount}</b> records found. Approx
-                            <b>{estimate.estimatedMb} MB</b> of data storage will be freed
-                            (estimate at about 2 KB per record).
-                        </p>
-                        <p class="slds-m-top_small">
-                            Steps: (1) CSV backup to Files, (2) copy to Big Object. Source records are
-                            <b>not</b> deleted until you approve the delete step.
-                        </p>
+                        <p class="slds-m-top_small">{estimateSummary}</p>
+                        <p class="slds-m-top_small">{archiveStepsNote}</p>
                     </template>
                     <template if:true={isDeleteModal}>
                         <p>
@@ -112,6 +110,30 @@
                             verified in the Big Object, and empty them from the Recycle Bin.
                         </p>
                         <p class="slds-m-top_small">Verified archived records: <b>{job.Archived_Count__c}</b></p>
+                    </template>
+                    <template if:true={isCleanupModal}>
+                        <p>
+                            Remove the archive copies of records that have been restored to Salesforce, to keep the
+                            archive small. Archive rows of records that were not restored are always kept.
+                        </p>
+                        <lightning-input class="slds-m-top_small" type="number" min="1" step="1"
+                            label="Only if the restored record is older than (days)" value={cleanupDays}
+                            onchange={handleDaysChange}></lightning-input>
+                        <template if:true={cleanupResult}>
+                            <p class="slds-m-top_small">Dry run (sample of the first 1,000 archived rows of this job):</p>
+                            <ul class="slds-list_dotted slds-m-top_x-small">
+                                <li>Archive rows examined: <b>{cleanupResult.total}</b></li>
+                                <li>Will be removed: <b>{cleanupResult.purged}</b></li>
+                                <li>Kept, not restored: <b>{cleanupResult.notRestored}</b></li>
+                                <li>Kept, restored too recently: <b>{cleanupResult.tooRecent}</b></li>
+                            </ul>
+                            <template for:each={cleanupMessages} for:item="m">
+                                <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
+                            </template>
+                        </template>
+                        <p class="slds-m-top_small slds-text-color_error">
+                            Removed archive rows cannot be recovered. The restored records in Salesforce are not touched.
+                        </p>
                     </template>
                     <template if:true={isRestoreModal}>
                         <p>
@@ -128,16 +150,12 @@
                         <template for:each={restoreMessages} for:item="m">
                             <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
                         </template>
-                        <p class="slds-m-top_small">
-                            Restored records get <b>new Ids</b>; the original Id is saved in Legacy_Id__c. Triggers,
-                            flows and validation rules will run. Running restore again never creates duplicates.
-                        </p>
                     </template>
                 </div>
                 <footer class="slds-modal__footer">
                     <lightning-button label="Cancel" onclick={closeModal}></lightning-button>
                     <lightning-button class="slds-m-left_x-small" variant={confirmVariant} label={confirmLabel}
-                        onclick={handleConfirm} disabled={isBusy}></lightning-button>
+                        onclick={handleConfirm} disabled={confirmDisabled}></lightning-button>
                 </footer>
             </div>
         </section>

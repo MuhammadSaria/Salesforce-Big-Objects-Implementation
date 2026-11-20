@@ -9,8 +9,14 @@ import getRecentJobs from '@salesforce/apex/ArchiveController.getRecentJobs';
 import getBackupFiles from '@salesforce/apex/ArchiveController.getBackupFiles';
 import restoreDryRunJob from '@salesforce/apex/ArchiveController.restoreDryRunJob';
 import startRestore from '@salesforce/apex/ArchiveController.startRestore';
+import cleanupDryRunJob from '@salesforce/apex/ArchiveController.cleanupDryRunJob';
+import startCleanup from '@salesforce/apex/ArchiveController.startCleanup';
 
-const ACTIVE = ['Pending', 'Backing Up', 'Archiving', 'Deleting', 'Restoring'];
+const ACTIVE = ['Pending', 'Backing Up', 'Archiving', 'Deleting', 'Restoring', 'Cleaning Up'];
+const DEFAULT_CLEANUP_DAYS = 30;
+// The archive cleanup step is built and deployed on the server, but its button is hidden for now.
+// Set this to true to show "Clean up restored records" again.
+const SHOW_CLEANUP = false;
 const POLL_MS = 5000;
 
 export default class ArchiveManager extends LightningElement {
@@ -21,6 +27,8 @@ export default class ArchiveManager extends LightningElement {
 
     estimate;
     restoreResult;
+    cleanupResult;
+    cleanupDays = DEFAULT_CLEANUP_DAYS;
     job;
     files = [];
     jobs = [];
@@ -73,17 +81,44 @@ export default class ArchiveManager extends LightningElement {
     get isRestoreModal() {
         return this.modalMode === 'restore';
     }
+    get isCleanupModal() {
+        return this.modalMode === 'cleanup';
+    }
+    get canCleanup() {
+        return SHOW_CLEANUP && this.job && ['Deleted', 'Restored'].includes(this.job.Status__c);
+    }
+    get cleanupMessages() {
+        return ((this.cleanupResult && this.cleanupResult.messages) || []).map((text, i) => ({ key: i, text }));
+    }
+    get cleanupConfirmDisabled() {
+        return this.isBusy || !this.cleanupResult || this.cleanupResult.purged === 0;
+    }
+    // Plain-text sentences: built here so spacing never depends on template whitespace handling.
+    get estimateSummary() {
+        if (!this.estimate) return '';
+        return `${this.estimate.recordCount} records found. Approx ${this.estimate.estimatedMb} MB of data storage `
+            + 'will be freed.';
+    }
+    get archiveStepsNote() {
+        return 'Steps: (1) CSV backup to Files, (2) copy to Big Object. '
+            + 'Source records are NOT deleted until you approve the delete step.';
+    }
     get modalTitle() {
         if (this.isRestoreModal) return 'Confirm Restore';
+        if (this.isCleanupModal) return 'Confirm Archive Cleanup';
         return this.isArchiveModal ? 'Confirm Archive' : 'Confirm Delete from Source';
     }
     get confirmLabel() {
         if (this.isRestoreModal) return 'Restore Now';
+        if (this.isCleanupModal) return 'Remove Archive Copies';
         return this.isArchiveModal ? 'Backup & Archive' : 'Delete Now';
     }
     get confirmVariant() {
         if (this.isRestoreModal) return 'brand';
         return this.isArchiveModal ? 'brand' : 'destructive';
+    }
+    get confirmDisabled() {
+        return this.isCleanupModal ? this.cleanupConfirmDisabled : this.isBusy;
     }
     get canRestore() {
         return this.job && ['Archived', 'Deleted', 'Restored'].includes(this.job.Status__c);
@@ -148,6 +183,31 @@ export default class ArchiveManager extends LightningElement {
         }
     }
 
+    async openCleanupModal() {
+        this.cleanupDays = DEFAULT_CLEANUP_DAYS;
+        this.modalMode = 'cleanup';
+        this.cleanupResult = null;
+        this.showModal = true;
+        await this.runCleanupDryRun();
+    }
+
+    async handleDaysChange(e) {
+        this.cleanupDays = parseInt(e.target.value, 10);
+        await this.runCleanupDryRun();
+    }
+
+    async runCleanupDryRun() {
+        this.isBusy = true;
+        try {
+            this.cleanupResult = await cleanupDryRunJob({ jobId: this.job.Id, days: this.cleanupDays });
+        } catch (e) {
+            this.cleanupResult = null;
+            this.toast('Error', this.msg(e), 'error');
+        } finally {
+            this.isBusy = false;
+        }
+    }
+
     closeModal() {
         this.showModal = false;
     }
@@ -167,6 +227,11 @@ export default class ArchiveManager extends LightningElement {
             } else if (this.isRestoreModal) {
                 await startRestore({ jobId: this.job.Id });
                 this.toast('Started', 'Restore job started.', 'success');
+                this.showModal = false;
+                await this.trackJob(this.job.Id);
+            } else if (this.isCleanupModal) {
+                await startCleanup({ jobId: this.job.Id, days: this.cleanupDays });
+                this.toast('Started', 'Archive cleanup started.', 'success');
                 this.showModal = false;
                 await this.trackJob(this.job.Id);
             } else {
