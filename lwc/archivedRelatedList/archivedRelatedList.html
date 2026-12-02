@@ -7,7 +7,8 @@
 
             <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_small">
                 <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
-                    <lightning-combobox label="Object" options={objectOptions} value={selectedObject}
+                    <lightning-combobox label="Object" placeholder="Select an archived object"
+                        options={objectOptions} value={selectedObject} disabled={isLoading}
                         onchange={handleObjectChange}></lightning-combobox>
                 </div>
                 <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
@@ -32,50 +33,69 @@
                 <div class="slds-text-color_error slds-m-bottom_small">{errorMessage}</div>
             </template>
 
+            <template if:true={noRelatedObjects}>
+                <p class="slds-text-color_weak slds-m-vertical_medium">
+                    No archived related objects were found for this record.
+                </p>
+            </template>
+
             <template if:true={searched}>
                 <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
                     <p>
-                        {rows.length} archived record(s) found, {selectedCount} selected.
-                        <template if:true={maybeTruncated}>
-                            <b>Result limit reached; narrow the filters to see the rest.</b>
-                        </template>
+                        {rows.length} archived record(s) on this page, {selectedCount} selected.
                     </p>
                     <lightning-button label="Restore selected" icon-name="utility:undo" onclick={handleRestoreClick}
                         disabled={restoreDisabled}></lightning-button>
                 </div>
                 <template if:true={hasRows}>
-                    <lightning-datatable key-field="key" data={rows} columns={columns} max-row-selection="50"
+                    <lightning-datatable key-field="key" data={rows} columns={columns}
+                        max-row-selection={pageSelectionLimit} disabled-rows={disabledRowKeys}
                         selected-rows={selectedKeys} onrowselection={handleSelection}></lightning-datatable>
                 </template>
                 <template if:false={hasRows}>
-                    <p class="slds-text-color_weak slds-m-vertical_medium">No archived related records found.</p>
+                    <template if:true={hasNextPage}>
+                        <p class="slds-text-color_weak slds-m-vertical_medium">
+                            No archived records on this page. Use Next to continue.
+                        </p>
+                    </template>
+                    <template if:false={hasNextPage}>
+                        <p class="slds-text-color_weak slds-m-vertical_medium">No archived related records found.</p>
+                    </template>
+                </template>
+                <template if:true={showPagination}>
+                    <div class="slds-grid slds-grid_align-center slds-grid_vertical-align-center slds-m-vertical_small">
+                        <lightning-button label="Previous" onclick={handlePreviousPage}
+                            disabled={previousDisabled}></lightning-button>
+                        <span class="slds-m-horizontal_small">Page {pageNumber}</span>
+                        <lightning-button label="Next" onclick={handleNextPage}
+                            disabled={nextDisabled}></lightning-button>
+                    </div>
                 </template>
             </template>
         </div>
     </lightning-card>
 
-    <!-- Restore confirmation -->
-    <template if:true={showRestore}>
+    <template if:true={showRestoreModal}>
         <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
             <div class="slds-modal__container">
                 <header class="slds-modal__header">
                     <h2 class="slds-modal__title slds-hyphenate">Confirm Restore</h2>
                 </header>
                 <div class="slds-modal__content slds-p-around_medium">
-                    <p>Dry run for <b>{restoreResult.total}</b> selected record(s):</p>
+                    <p>Dry run for <b>{restorePreview.total}</b> selected record(s):</p>
                     <ul class="slds-list_dotted slds-m-top_small">
-                        <li>Will be restored: <b>{restoreResult.restored}</b></li>
-                        <li>With warnings (missing parent / inactive owner cleared): <b>{restoreResult.warnings}</b></li>
-                        <li>Already restored earlier: <b>{restoreResult.alreadyRestored}</b></li>
-                        <li>Skipped, original still exists: <b>{restoreResult.originalStillExists}</b></li>
-                        <li>Will fail: <b>{restoreResult.failed}</b></li>
+                        <li>Will be restored: <b>{restorePreview.restored}</b></li>
+                        <li>With warnings (missing parent / inactive owner cleared): <b>{restorePreview.warnings}</b></li>
+                        <li>Already restored earlier: <b>{restorePreview.alreadyRestored}</b></li>
+                        <li>Skipped, original still exists: <b>{restorePreview.originalStillExists}</b></li>
+                        <li>Will fail: <b>{restorePreview.failed}</b></li>
                     </ul>
                     <template for:each={restoreMessages} for:item="m">
                         <p key={m.key} class="slds-text-color_weak slds-text-body_small">{m.text}</p>
                     </template>
                 </div>
                 <footer class="slds-modal__footer">
-                    <lightning-button label="Cancel" onclick={closeRestore}></lightning-button>
+                    <lightning-button label="Cancel" onclick={closeRestoreModal}></lightning-button>
                     <lightning-button class="slds-m-left_x-small" variant="brand" label="Restore Now"
                         onclick={handleRestoreConfirm} disabled={isLoading}></lightning-button>
                 </footer>
@@ -83,4 +103,5 @@
         </section>
         <div class="slds-backdrop slds-backdrop_open"></div>
     </template>
+
 </template>

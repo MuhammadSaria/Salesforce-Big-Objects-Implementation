@@ -7,10 +7,13 @@
         <members>ArchiveCleanupService</members>
         <members>ArchiveController</members>
         <members>ArchiveDeleteBatch</members>
+        <members>ArchiveFilterService</members>
         <members>ArchivePurgeJob</members>
         <members>ArchiveRelatedController</members>
         <members>ArchiveRestoreBatch</members>
         <members>ArchiveRestoreService</members>
+        <members>ArchiveSelectionBatch</members>
+        <members>ArchiveSelectionCleanupBatch</members>
         <members>ArchiveService</members>
         <members>ArchiveStore</members>
         <members>ArchiveTest</members>
@@ -369,6 +372,7 @@
         <members>Archive_Job__c</members>
         <members>Archive_Link__b</members>
         <members>Archive_Record__b</members>
+        <members>Archive_Selection__b</members>
         <members>Activity</members>
         <name>CustomObject</name>
     </types>
@@ -649,6 +653,7 @@
         <name>CustomTab</name>
     </types>
     <types>
+        <members>Archive_Job_Record_Page</members>
         <members>Archive_Manager</members>
         <name>FlexiPage</name>
     </types>

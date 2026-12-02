@@ -39,10 +39,18 @@ public with sharing class ArchivePurgeJob implements Queueable {
     /** Links first: if the record row then fails to delete, it is still findable. */
     public static void purge(List<Archive_Record__b> recordKeys, List<Archive_Link__b> linkKeys) {
         if (linkKeys != null && !linkKeys.isEmpty()) {
-            ArchiveStore.instance.deleteLinks(linkKeys);
+            for (String err : ArchiveStore.instance.deleteLinks(linkKeys)) {
+                if (err != null) {
+                    System.debug(LoggingLevel.ERROR, 'Archive link purge error: ' + err);
+                }
+            }
         }
         if (recordKeys != null && !recordKeys.isEmpty()) {
-            ArchiveStore.instance.deleteRows(recordKeys);
+            for (String err : ArchiveStore.instance.deleteRows(recordKeys)) {
+                if (err != null) {
+                    System.debug(LoggingLevel.ERROR, 'Archive record purge error: ' + err);
+                }
+            }
         }
     }
 }

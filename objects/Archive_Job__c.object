@@ -49,9 +49,11 @@
             <valueSetDefinition>
                 <sorted>false</sorted>
                 <value><fullName>Pending</fullName><default>true</default><label>Pending</label></value>
+                <value><fullName>Selecting</fullName><default>false</default><label>Selecting</label></value>
                 <value><fullName>Backing Up</fullName><default>false</default><label>Backing Up</label></value>
                 <value><fullName>Backed Up</fullName><default>false</default><label>Backed Up</label></value>
                 <value><fullName>Archiving</fullName><default>false</default><label>Archiving</label></value>
+                <value><fullName>Cleaning Manifest</fullName><default>false</default><label>Cleaning Manifest</label></value>
                 <value><fullName>Archived</fullName><default>false</default><label>Archived</label></value>
                 <value><fullName>Deleting</fullName><default>false</default><label>Deleting</label></value>
                 <value><fullName>Deleted</fullName><default>false</default><label>Deleted</label></value>
@@ -118,6 +120,14 @@
         <scale>0</scale>
         <required>false</required>
         <type>Number</type>
+    </fields>
+    <fields>
+        <fullName>Filter_JSON__c</fullName>
+        <label>Filter Criteria</label>
+        <description>JSON representation of the dynamic filter conditions used for this archive job.</description>
+        <length>32000</length>
+        <type>LongTextArea</type>
+        <visibleLines>4</visibleLines>
     </fields>
     <fields>
         <fullName>Error_Log__c</fullName>

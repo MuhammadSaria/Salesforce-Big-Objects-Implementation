@@ -15,6 +15,10 @@
     <classAccesses><apexClass>ArchiveRelatedController</apexClass><enabled>true</enabled></classAccesses>
     <classAccesses><apexClass>ArchiveCleanupService</apexClass><enabled>true</enabled></classAccesses>
     <classAccesses><apexClass>ArchiveCleanupBatch</apexClass><enabled>true</enabled></classAccesses>
+    <classAccesses><apexClass>ArchiveFilterService</apexClass><enabled>true</enabled></classAccesses>
+    <classAccesses><apexClass>ArchivePurgeJob</apexClass><enabled>true</enabled></classAccesses>
+    <classAccesses><apexClass>ArchiveSelectionBatch</apexClass><enabled>true</enabled></classAccesses>
+    <classAccesses><apexClass>ArchiveSelectionCleanupBatch</apexClass><enabled>true</enabled></classAccesses>
     <description>Run the Big Object archive tool (archive, view, delete archived source records)</description>
     <fieldPermissions><editable>true</editable><field>Archive_Record__b.Data__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Record__b.Job_Id__c</field><readable>true</readable></fieldPermissions>
@@ -32,6 +36,7 @@
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Deleted_Count__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Failed_Count__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Error_Log__c</field><readable>true</readable></fieldPermissions>
+    <fieldPermissions><editable>true</editable><field>Archive_Job__c.Filter_JSON__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Purged_Count__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Restored_Count__c</field><readable>true</readable></fieldPermissions>
     <fieldPermissions><editable>true</editable><field>Archive_Job__c.Restore_Failed_Count__c</field><readable>true</readable></fieldPermissions>
@@ -323,6 +328,15 @@
         <allowRead>true</allowRead>
         <modifyAllRecords>false</modifyAllRecords>
         <object>Archive_Link__b</object>
+        <viewAllRecords>false</viewAllRecords>
+    </objectPermissions>
+    <objectPermissions>
+        <allowCreate>true</allowCreate>
+        <allowDelete>true</allowDelete>
+        <allowEdit>false</allowEdit>
+        <allowRead>true</allowRead>
+        <modifyAllRecords>false</modifyAllRecords>
+        <object>Archive_Selection__b</object>
         <viewAllRecords>false</viewAllRecords>
     </objectPermissions>
     <objectPermissions>

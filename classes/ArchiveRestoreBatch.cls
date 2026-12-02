@@ -1,139 +1,143 @@
 /**
- * Restores a whole Archive Job.
+ * Restores a whole Archive Job using cursor-based pagination over Archive_Record__b.
  *
- * IMPORTANT: Big Object queries are not allowed after DML in the same transaction, so every
- * execute() does exactly ONE Big Object read and then its DML. When a read returns a full page,
- * a continuation window (from the last Created_Date__c) is queued and picked up by a follow-up
- * batch started from finish().
- *
- * Work items are Strings "startMillis|endMillis".
+ * Big Object rule: no Big Object read may follow DML in the same transaction.
+ * start() performs the single Big Object read for this page (up to PAGE rows);
+ * execute() only runs regular SOQL + DML + Queueable purge; finish() chains the
+ * next cursor page if the raw page was full.
  */
-public with sharing class ArchiveRestoreBatch implements Database.Batchable<String>, Database.Stateful {
+public with sharing class ArchiveRestoreBatch implements Database.Batchable<SObject>, Database.Stateful {
     static final Integer PAGE = 1000;
 
     private Id jobId;
     private String objName;
     private Date fromD;
     private Date toD;
-    private List<String> startItems; // null on the first batch => build one item per day
+    private Datetime afterCreatedDate;
+    private String afterRecordId;
+    private Integer rawPageSize = 0;
+    private Datetime lastCreatedDate;
+    private String lastRecordId;
     private ArchiveRestoreService.Result total;
-    private List<String> pending = new List<String>();
+    private String previousStatus;
 
     public ArchiveRestoreBatch(Id jobId, String objName, Date fromD, Date toD) {
-        this(jobId, objName, fromD, toD, null, new ArchiveRestoreService.Result());
+        this(jobId, objName, fromD, toD, 'Deleted');
+    }
+
+    public ArchiveRestoreBatch(Id jobId, String objName, Date fromD, Date toD, String previousStatus) {
+        this(jobId, objName, fromD, toD, null, null, new ArchiveRestoreService.Result(), previousStatus);
     }
 
     public ArchiveRestoreBatch(
-        Id jobId, String objName, Date fromD, Date toD, List<String> startItems, ArchiveRestoreService.Result carry
+        Id jobId, String objName, Date fromD, Date toD,
+        Datetime afterCreatedDate, String afterRecordId, ArchiveRestoreService.Result carry
+    ) {
+        this(jobId, objName, fromD, toD, afterCreatedDate, afterRecordId, carry, 'Deleted');
+    }
+
+    ArchiveRestoreBatch(
+        Id jobId, String objName, Date fromD, Date toD,
+        Datetime afterCreatedDate, String afterRecordId, ArchiveRestoreService.Result carry, String previousStatus
     ) {
         this.jobId = jobId;
         this.objName = objName;
         this.fromD = fromD;
         this.toD = toD;
-        this.startItems = startItems;
-        this.total = carry;
+        this.afterCreatedDate = afterCreatedDate;
+        this.afterRecordId = afterRecordId;
+        this.total = carry != null ? carry : new ArchiveRestoreService.Result();
+        this.previousStatus = previousStatus;
     }
 
-    public class ItemIterable implements Iterable<String> {
-        List<String> items;
-        public ItemIterable(List<String> items) {
-            this.items = items;
+    public Iterable<SObject> start(Database.BatchableContext bc) {
+        List<SObject> mine = new List<SObject>();
+        if (fromD == null || toD == null) {
+            rawPageSize = 0;
+            return mine;
         }
-        public Iterator<String> iterator() {
-            return items.iterator();
-        }
-    }
-
-    public class DayIterable implements Iterable<String> {
-        Date fromD;
-        Date toD;
-        public DayIterable(Date fromD, Date toD) {
-            this.fromD = fromD;
-            this.toD = toD;
-        }
-        public Iterator<String> iterator() {
-            return new DayIterator(fromD, toD);
-        }
-    }
-
-    public class DayIterator implements Iterator<String> {
-        Date cur;
-        Date last;
-        public DayIterator(Date fromD, Date toD) {
-            cur = fromD;
-            last = toD;
-        }
-        public Boolean hasNext() {
-            return cur <= last;
-        }
-        public String next() {
-            Date d = cur;
-            cur = cur.addDays(1);
-            return ArchiveService.startOf(d).getTime() + '|' + (ArchiveService.endExclusive(d).getTime() - 1000);
-        }
-    }
-
-    public Iterable<String> start(Database.BatchableContext bc) {
-        return startItems != null ? (Iterable<String>) new ItemIterable(startItems) : (Iterable<String>) new DayIterable(fromD, toD);
-    }
-
-    public void execute(Database.BatchableContext bc, List<String> items) {
-        for (String item : items) { // scope is 1: one Big Object read per transaction
-            try {
-                restoreWindow(item);
-            } catch (Exception e) {
-                total.failed++;
-                total.note('Window ' + item + ': ' + e.getMessage());
-            }
-        }
-    }
-
-    private void restoreWindow(String item) {
-        List<String> parts = item.split('\\|');
-        Long startMs = Long.valueOf(parts[0]);
-        Long endMs = Long.valueOf(parts[1]);
         String apiName = ArchiveService.describe(objName).getName();
+        Datetime fromDt = ArchiveService.startOf(fromD);
+        Datetime toDt = ArchiveService.endInclusive(toD);
 
-        // The ONLY Big Object read of this transaction. It must come before any DML.
-        List<Archive_Record__b> raw = ArchiveStore.instance.read(
-            apiName, Datetime.newInstance(startMs), Datetime.newInstance(endMs), PAGE);
+        List<Archive_Record__b> raw = afterCreatedDate == null
+            ? ArchiveStore.instance.read(apiName, fromDt, toDt, PAGE)
+            : ArchiveStore.instance.readAfter(apiName, afterCreatedDate, afterRecordId, toDt, PAGE);
 
-        List<Archive_Record__b> mine = new List<Archive_Record__b>();
+        rawPageSize = raw.size();
+        if (!raw.isEmpty()) {
+            Archive_Record__b tail = raw[raw.size() - 1];
+            lastCreatedDate = tail.Created_Date__c;
+            lastRecordId = tail.Record_Id__c;
+        }
+        String jobStr = String.valueOf(jobId);
         for (Archive_Record__b r : raw) {
-            if (r.Job_Id__c == String.valueOf(jobId)) {
+            if (r.Job_Id__c == jobStr) {
                 mine.add(r);
             }
         }
+        return mine;
+    }
 
-        // Queue a continuation BEFORE DML (no Big Object access afterwards anyway).
-        if (raw.size() >= PAGE) {
-            Long nextMs = raw[raw.size() - 1].Created_Date__c.getTime();
-            if (nextMs > startMs) {
-                pending.add(nextMs + '|' + endMs);
-            } else {
-                total.note('Window ' + item + ': more than ' + PAGE + ' archived records share one timestamp; some may not be restored');
-            }
+    public void execute(Database.BatchableContext bc, List<SObject> scope) {
+        if (scope.isEmpty()) {
+            return;
         }
-
-        if (!mine.isEmpty()) {
-            total.add(ArchiveRestoreService.process(apiName, mine, false));
+        List<Archive_Record__b> rows = new List<Archive_Record__b>();
+        for (SObject s : scope) {
+            rows.add((Archive_Record__b) s);
+        }
+        try {
+            String apiName = ArchiveService.describe(objName).getName();
+            total.add(ArchiveRestoreService.process(apiName, rows, false));
+        } catch (Exception e) {
+            total.failed += rows.size();
+            total.note('Restore batch error: ' + e.getMessage());
         }
     }
 
     public void finish(Database.BatchableContext bc) {
-        if (!pending.isEmpty() && !Test.isRunningTest()) {
-            Database.executeBatch(new ArchiveRestoreBatch(jobId, objName, fromD, toD, pending, total), 1);
-            return;
+        String batchErr = ArchiveService.batchFailureSummary(bc == null ? null : bc.getJobId());
+        if (!String.isBlank(batchErr)) {
+            total.failed++;
+            total.note(batchErr);
         }
-        Archive_Job__c job = [SELECT Error_Log__c FROM Archive_Job__c WHERE Id = :jobId];
+        if (rawPageSize == PAGE && !Test.isRunningTest()) {
+            Boolean canAdvance = lastCreatedDate != null
+                && (lastCreatedDate != afterCreatedDate || lastRecordId != afterRecordId);
+            if (canAdvance) {
+                Database.executeBatch(new ArchiveRestoreBatch(
+                    jobId, objName, fromD, toD, lastCreatedDate, lastRecordId, total, previousStatus
+                ), 50);
+                return;
+            }
+            total.failed++;
+            total.note('Restore batch cursor did not advance; aborting to prevent infinite loop.');
+        }
+        Archive_Job__c job = [SELECT Error_Log__c, Restored_Count__c FROM Archive_Job__c WHERE Id = :jobId];
         String log = job.Error_Log__c;
         for (String m : total.messages) {
             log = ArchiveService.appendLog(log, 'RESTORE: ' + m);
         }
+        Decimal prevRestored = job.Restored_Count__c == null ? 0 : job.Restored_Count__c;
+        String finalStatus = (total.restored == 0 && total.alreadyRestored == 0 && total.failed > 0)
+            ? (String.isBlank(previousStatus) ? 'Deleted' : previousStatus)
+            : 'Restored';
+        if (finalStatus == 'Restored' && !Test.isRunningTest()) {
+            ArchiveService.updateJob(jobId, new Map<String, Object>{
+                'Restored_Count__c' => prevRestored + total.restored,
+                'Restore_Failed_Count__c' => total.failed,
+                'Status__c' => 'Cleaning Manifest',
+                'Error_Log__c' => log
+            });
+            // Remove any leftover selection manifest (e.g., if restored directly from Archived status).
+            Database.executeBatch(new ArchiveSelectionCleanupBatch(jobId, null, 'Restored', ''), 200);
+            return;
+        }
         ArchiveService.updateJob(jobId, new Map<String, Object>{
-            'Restored_Count__c' => total.restored,
+            'Restored_Count__c' => prevRestored + total.restored,
             'Restore_Failed_Count__c' => total.failed,
-            'Status__c' => 'Restored',
+            'Status__c' => finalStatus,
             'Error_Log__c' => log
         });
     }

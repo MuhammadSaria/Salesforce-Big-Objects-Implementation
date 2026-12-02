@@ -1,41 +1,65 @@
 <template>
-    <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_medium">
-        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
-            <lightning-combobox label="Object" placeholder="Select object" options={objectOptions}
-                value={selectedObject} onchange={handleObjectChange}></lightning-combobox>
-        </div>
-        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
-            <lightning-input type="date" label="From (Created Date)" value={fromDate}
-                onchange={handleFromChange}></lightning-input>
-        </div>
-        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
-            <lightning-input type="date" label="To (Created Date)" value={toDate}
-                onchange={handleToChange}></lightning-input>
-        </div>
-        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6 slds-align-bottom">
-            <lightning-button variant="brand" label="Search" onclick={handleSearch}
-                disabled={searchDisabled}></lightning-button>
-        </div>
+    <div class={containerClass}>
+        <template if:true={isRecordPage}>
+            <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-m-bottom_small">
+                <div>
+                    <h2 class="slds-text-heading_small">Archived Records</h2>
+                    <template if:true={jobMetaSummary}>
+                        <p class="slds-text-body_small slds-text-color_weak">{jobMetaSummary}</p>
+                    </template>
+                    <template if:true={jobFilterSummary}>
+                        <p class="slds-text-body_small slds-text-color_weak"><b>Filters:</b> {jobFilterSummary}</p>
+                    </template>
+                </div>
+                <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh" title="Refresh"
+                    onclick={handleRefresh} disabled={isLoading}></lightning-button-icon>
+            </div>
+            <template if:true={emptyJobMessage}>
+                <p class="slds-text-color_weak slds-m-vertical_small">{emptyJobMessage}</p>
+            </template>
+        </template>
+
+        <template if:true={showSearchBar}>
+            <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_medium">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
+                    <lightning-combobox label="Object" placeholder="Select object" options={objectOptions}
+                        value={selectedObject} onchange={handleObjectChange}></lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+                    <lightning-input type="date" label="From (Created Date)" value={fromDate}
+                        onchange={handleFromChange}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4">
+                    <lightning-input type="date" label="To (Created Date)" value={toDate}
+                        onchange={handleToChange}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-6 slds-align-bottom">
+                    <lightning-button variant="brand" label="Search" onclick={handleSearch}
+                        disabled={searchDisabled}></lightning-button>
+                </div>
+            </div>
+        </template>
+
+        <template if:true={isLoading}>
+            <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
+        </template>
+
+        <template if:true={searched}>
+            <div class="slds-grid slds-wrap slds-grid_align-spread slds-m-bottom_small">
+                <p>Page {pageNumber}: {rows.length} archived record(s) shown, {selectedCount} selected on this page.</p>
+                <div>
+                    <lightning-button label="Previous" onclick={handlePreviousPage} disabled={previousDisabled}>
+                    </lightning-button>
+                    <lightning-button class="slds-m-left_x-small" label="Next" onclick={handleNextPage}
+                        disabled={nextDisabled}></lightning-button>
+                    <lightning-button class="slds-m-left_x-small" label="Restore selected" icon-name="utility:undo"
+                        onclick={handleRestoreClick} disabled={restoreDisabled}></lightning-button>
+                </div>
+            </div>
+            <lightning-datatable key-field="recordId" data={rows} columns={columns} max-row-selection="200"
+                onrowselection={handleSelection} onrowaction={handleRowAction}></lightning-datatable>
+        </template>
     </div>
-
-    <template if:true={isLoading}>
-        <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
-    </template>
-
-    <template if:true={searched}>
-        <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
-            <p>
-                {rows.length} archived record(s) shown, {selectedCount} selected.
-                <template if:true={maybeTruncated}>
-                    <b>Result limit reached; narrow the date range to see the rest.</b>
-                </template>
-            </p>
-            <lightning-button label="Restore selected" icon-name="utility:undo" onclick={handleRestoreClick}
-                disabled={restoreDisabled}></lightning-button>
-        </div>
-        <lightning-datatable key-field="recordId" data={rows} columns={columns} max-row-selection="200"
-            onrowselection={handleSelection} onrowaction={handleRowAction}></lightning-datatable>
-    </template>
 
     <!-- JSON viewer -->
     <template if:true={selectedJson}>
